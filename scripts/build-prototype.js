@@ -34,12 +34,19 @@ const output = `<!doctype html>
     const pages=${JSON.stringify(pages)};
     const frame=document.getElementById('prototype');
     let loggedIn=pageFromHash()!=='home',lastHomeView='home';
-    function validPage(value){return Object.prototype.hasOwnProperty.call(pages,value)?value:'home'}
+    function validPage(value){return value==='ai'||Object.prototype.hasOwnProperty.call(pages,value)?value:'home'}
     function pageFromHash(){return validPage(location.hash.slice(1))}
     function showPage(page){
       const target=validPage(page);
       frame.onload=()=>{if(target==='home')frame.contentWindow.postMessage({type:'restore-home-state',loggedIn,view:lastHomeView},'*')};
-      frame.src='data:text/html;charset=utf-8;base64,'+pages[target];
+      frame.dataset.mode=target;
+      if(target==='ai'){
+        const bytes=Uint8Array.from(atob(pages.create),character=>character.charCodeAt(0));
+        frame.srcdoc=new TextDecoder().decode(bytes);
+      }else{
+        frame.src='data:text/html;charset=utf-8;base64,'+pages[target];
+        frame.removeAttribute('srcdoc');
+      }
       if(location.hash!=='#'+target)history.replaceState(null,'','#'+target);
     }
     addEventListener('message',event=>{
@@ -47,6 +54,7 @@ const output = `<!doctype html>
       if(event.data.type==='auth-change')loggedIn=Boolean(event.data.loggedIn);
       if(event.data.type==='home-view-change')lastHomeView=event.data.view||'home';
       if(event.data.type==='navigate')showPage(event.data.page);
+      if(event.data.type==='ai-entry-complete'&&pageFromHash()==='ai')history.replaceState(null,'','#create');
     });
     addEventListener('hashchange',()=>showPage(pageFromHash()));
     showPage(pageFromHash());
