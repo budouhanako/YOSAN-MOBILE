@@ -26,6 +26,7 @@ const output = `<!doctype html>
     *{box-sizing:border-box}
     html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#e9e9ed}
     iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+    iframe[hidden]{display:none}
   </style>
 </head>
 <body>
@@ -33,14 +34,35 @@ const output = `<!doctype html>
   <script>
     const pages=${JSON.stringify(pages)};
     const frame=document.getElementById('prototype');
-    let loggedIn=pageFromHash()!=='home',lastHomeView='home';
+    let loggedIn=pageFromHash()!=='home',lastHomeView='home',approvalHistoryFrame;
     function validPage(value){return value==='ai'||Object.prototype.hasOwnProperty.call(pages,value)?value:'home'}
     function pageFromHash(){return validPage(location.hash.slice(1))}
-    function showPage(page){
+    function closeApprovalHistory(){
+      if(!approvalHistoryFrame)return;
+      approvalHistoryFrame.remove();
+      approvalHistoryFrame=null;
+      frame.hidden=false;
+    }
+    function showApprovalHistory(context){
+      if(approvalHistoryFrame)return;
+      const historyFrame=document.createElement('iframe');
+      approvalHistoryFrame=historyFrame;
+      historyFrame.title='電子承認履歴';
+      historyFrame.hidden=true;
+      historyFrame.onload=()=>historyFrame.contentWindow.postMessage({type:'open-approval-history',context},'*');
+      historyFrame.src='data:text/html;charset=utf-8;base64,'+pages.home;
+      document.body.append(historyFrame);
+    }
+    function showPage(page,{copyDraft,editDraft}={}){
+      closeApprovalHistory();
       const target=validPage(page);
-      frame.onload=()=>{if(target==='home')frame.contentWindow.postMessage({type:'restore-home-state',loggedIn,view:lastHomeView},'*')};
+      frame.onload=()=>{
+        if(target==='home')frame.contentWindow.postMessage({type:'restore-home-state',loggedIn,view:lastHomeView},'*');
+        if(target==='create'&&editDraft)frame.contentWindow.postMessage({type:'edit-draft',draft:editDraft},'*');
+        else if(target==='create'&&copyDraft)frame.contentWindow.postMessage({type:'copy-draft',draft:copyDraft},'*');
+      };
       frame.dataset.mode=target;
-      if(target==='ai'){
+      if(target==='ai'||target==='create'){
         const bytes=Uint8Array.from(atob(pages.create),character=>character.charCodeAt(0));
         frame.srcdoc=new TextDecoder().decode(bytes);
       }else{
@@ -50,10 +72,24 @@ const output = `<!doctype html>
       if(location.hash!=='#'+target)history.replaceState(null,'','#'+target);
     }
     addEventListener('message',event=>{
-      if(event.source!==frame.contentWindow||!event.data)return;
+      if(!event.data)return;
+      if(event.source===approvalHistoryFrame?.contentWindow){
+        if(event.data.type==='approval-history-ready'){
+          frame.hidden=true;
+          approvalHistoryFrame.hidden=false;
+          approvalHistoryFrame.contentWindow.postMessage({type:'focus-approval-history'},'*');
+        }
+        if(event.data.type==='close-approval-history'){
+          closeApprovalHistory();
+          frame.contentWindow.postMessage({type:'approval-history-return'},'*');
+        }
+        return;
+      }
+      if(event.source!==frame.contentWindow)return;
+      if(event.data.type==='show-approval-history'&&frame.dataset.mode==='detail')showApprovalHistory(event.data.context);
       if(event.data.type==='auth-change')loggedIn=Boolean(event.data.loggedIn);
       if(event.data.type==='home-view-change')lastHomeView=event.data.view||'home';
-      if(event.data.type==='navigate')showPage(event.data.page);
+      if(event.data.type==='navigate')showPage(event.data.page,event.data);
       if(event.data.type==='ai-entry-complete'&&pageFromHash()==='ai')history.replaceState(null,'','#create');
     });
     addEventListener('hashchange',()=>showPage(pageFromHash()));
